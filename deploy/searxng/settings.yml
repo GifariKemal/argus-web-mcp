@@ -119,14 +119,17 @@ engines:
   # google and google news 0/3 "access denied" (google has answered /sorry since 0.4.18),
   # duckduckgo web 0/3 since 2026-11-21: DDG answers HTTP 202 to the engine's first-page
   # request, which goes out without a User-Agent (searxng/searxng#6977, fixed upstream
-  # 2026-11-23, searxng/searxng#6979). Re-enabled 2026-12-06 on upstream image
-  # 2026.11.23-a7163d091 (the #6979 merge commit itself); also back in ARGUS_SEARCH_ENGINES.
+  # 2026-11-23, #6979). 2026-12-06: upstream 2026.11.23-a7163d091 (that fix) built and tested
+  # from the primary server: still 0 results. html/lite.duckduckgo.com answer 202 with an
+  # anomaly/captcha page to a browser User-Agent, direct AND through WARP, so DDG now blocks
+  # this IP range itself; the fix does not help here. Stays off until a residential exit.
+  # Same image also needs general.contact_url or wikipedia/wikidata fail to load.
   - name: google
     disabled: true
   - name: google news
     disabled: true
   - name: duckduckgo web
-    disabled: false
+    disabled: true
   - name: yandex
     disabled: false
   # Also measured usable and deliberately left off: zapmeta (9/query), resulthunter (20),

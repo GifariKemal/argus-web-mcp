@@ -16,13 +16,14 @@ All notable changes, in [Keep a Changelog](https://keepachangelog.com/) style. D
 
 ## [Unreleased]
 
-### Changed
+### Notes
 
-- SearXNG upstream image `2026.9.15-ca4965040` -> `2026.11.23-a7163d091` (digest `a7fc607a`), the merge
-  commit of searxng/searxng#6979 (`duckduckgo web` first-page request sent without a User-Agent, DDG
-  answered HTTP 202 since 2026-11-21). `duckduckgo web` enabled again in `deploy/searxng/settings.yml`;
-  production also puts it back in `ARGUS_SEARCH_ENGINES`. Engines to be re-measured with
-  `scripts/check_engines.py` on the primary server before rollout.
+- 2026-12-06: tried SearXNG upstream `2026.11.23-a7163d091` (searxng/searxng#6979) to bring back
+  `duckduckgo web`; reverted before rollout. Measured from the primary server: `duckduckgo web` 0
+  results on 3/3 queries, and html/lite.duckduckgo.com answer HTTP 202 with an anomaly page to a
+  browser User-Agent both direct and via WARP (IP-range block, not the User-Agent bug). That image
+  also refuses to load `wikipedia`/`wikidata` without `general.contact_url`; set it before any future
+  bump. Production stays on `2026.9.15-ca4965040`.
 
 ## [0.4.49] - 2026-11-24 - Agent-Reach P1 items, search rescue both ways
 

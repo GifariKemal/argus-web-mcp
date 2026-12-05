@@ -12,7 +12,7 @@ services:
   searxng:
     # Pinned by digest (the build that 0.4.15-0.4.17 measured engines against); bump it
     # deliberately and re-run scripts/check_engines.py, since engines drift between builds.
-    image: searxng/searxng@sha256:a7fc607aa6723f5a8982105bcc5ffba4d1b9fc7c6922a31a88d6e4cba49ef12a
+    image: searxng/searxng@sha256:f1aca3f61c7ff4552b8d54c0ab7fb458e907b78f51c503210cf450c900adca2c
     restart: unless-stopped
     volumes:
       - ./deploy/searxng/settings.yml:/etc/searxng/settings.yml:ro
