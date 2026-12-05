@@ -16,6 +16,14 @@ All notable changes, in [Keep a Changelog](https://keepachangelog.com/) style. D
 
 ## [Unreleased]
 
+### Changed
+
+- SearXNG upstream image `2026.9.15-ca4965040` -> `2026.11.23-a7163d091` (digest `a7fc607a`), the merge
+  commit of searxng/searxng#6979 (`duckduckgo web` first-page request sent without a User-Agent, DDG
+  answered HTTP 202 since 2026-11-21). `duckduckgo web` enabled again in `deploy/searxng/settings.yml`;
+  production also puts it back in `ARGUS_SEARCH_ENGINES`. Engines to be re-measured with
+  `scripts/check_engines.py` on the primary server before rollout.
+
 ## [0.4.49] - 2026-11-24 - Agent-Reach P1 items, search rescue both ways
 
 ### Security
