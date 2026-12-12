@@ -38,6 +38,8 @@ All notable changes, in [Keep a Changelog](https://keepachangelog.com/) style. D
   3000 as headroom. Replayed offline against the real build (1975 chunks dumped once): the
   bootstrap now reads 188 chunks instead of failing after 1500. Live check with the account:
   `search_posts` and `read_status` (thread) answer, `x_account: ok`.
+- Live as `0.4.51-2c20b7e` since 2026-12-12: trivy argus C0 H0, smoke 21/21, `x_search` answers
+  from `graphql` (`degraded: false`, `from:` honoured), `/health` `x_account: ok`, no warning in the log.
 
 ## [0.4.50] - 2026-12-12 - Camoufox (Firefox) as the last render rung
 
