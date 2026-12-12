@@ -1,11 +1,14 @@
 [project]
 name = "argus"
-version = "0.4.49"
+version = "0.4.50"
 description = "Argus - SURIOTA self-hosted web fetch/scrape/search MCP server"
 requires-python = ">=3.11,<3.14"
 dependencies = [
     "fastmcp>=4.0.10,<5",
     "crawl4ai>=0.9.0",
+    # Firefox rung of the render ladder (fetch/render.py). Exact pin: it caps playwright<1.63
+    # and downloads its own browser build in the Dockerfile.
+    "camoufox==0.5.9",
     "trafilatura>=2.0",
     "readability-lxml>=0.8.1",
     "markdownify>=0.13",

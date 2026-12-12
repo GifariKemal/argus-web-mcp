@@ -25,6 +25,43 @@ All notable changes, in [Keep a Changelog](https://keepachangelog.com/) style. D
   also refuses to load `wikipedia`/`wikidata` without `general.contact_url`; set it before any future
   bump. Production stays on `2026.9.15-ca4965040`.
 
+## [0.4.50] - 2026-12-12 - Camoufox (Firefox) as the last render rung
+
+### Added
+
+- `fetch/render.py`: when both Chromium tiers (normal, Patchright stealth) end on a challenge,
+  `read`/`scrape` make one more attempt in Camoufox 0.5.9 (stealth Firefox, browser build
+  `158.0.1-beta.41`, `headless="virtual"`). It waits up to 30 s for a managed challenge to clear
+  and returns the page as `render_tier: "camoufox"`; if the page is still a wall the original
+  `blocked_by_antibot` is reported, never this tier's own error. Skipped for screenshots, actions
+  and `wait_for` (it returns HTML only). Measured from the primary server (`docs/qa/2026-12-12-camoufox.md`):
+  glassdoor and indeed, which Argus could not read, open; g2 does not, but the Chromium tiers
+  already read it. Kill switch: `ARGUS_CAMOUFOX=0`; without the package the rung is absent.
+- Egress: Firefox bypasses loopback by default, so the tier sets
+  `network.proxy.allow_hijacking_localhost` and an empty `no_proxies_on`; every connection goes
+  through the same SSRF-checking loopback proxy as Chromium, WebRTC off. Attacked on the built
+  image as the unprivileged user (loopback, `localhost`, the container's private IP, IPv4-mapped
+  IPv6, decimal IP, public redirect to loopback, page `fetch()` to loopback): 0 hits on the
+  internal listeners.
+
+### Changed
+
+- Image grows by about 4 GB (4.33 -> 8.38 GB): the Camoufox build is 2.4 GB (2.1 GB of it
+  fingerprint fonts) plus GTK/ALSA/xvfb libraries. `playwright` moves 1.63.0 -> 1.62.0 in
+  `requirements.lock` because `camoufox` requires `playwright<1.63`.
+- Dockerfile: `XDG_CACHE_HOME=/opt/xdg-cache`, the browser build is fetched pinned, and
+  `/opt/xdg-cache/camoufox/fontconfig` is writable by `argus` (Camoufox writes it at launch;
+  the first image launched as `argus` failed on it).
+
+### Not adopted
+
+- Boterdrop-Solver (najibyahya) as a service: its `/clearance` returns `cf_clearance` plus the
+  User-Agent, but replaying them over httpx was refused 403 on 3 of the 5 sites where the cookie
+  was issued (the cookie is tied to the browser's TLS fingerprint), so it opened nothing Argus
+  could not already read (2/8 against Argus 4/8). Its Turnstile, reCAPTCHA and AWS token
+  endpoints serve form submission, not reading. Interactive Turnstile demo pages stay unsolved by
+  every route.
+
 ## [0.4.49] - 2026-11-24 - Agent-Reach P1 items, search rescue both ways
 
 ### Security

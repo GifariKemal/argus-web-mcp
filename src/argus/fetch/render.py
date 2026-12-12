@@ -12,10 +12,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
+import time
 from urllib.parse import urlsplit
 
-from ..security.egress import guarded_browser_config
-from ..security.ssrf import DNSError, aresolve_and_validate, validate_url
+from ..models import record_stage
+from ..security.egress import guarded_browser_config, proxy_url
+from ..security.ssrf import DNSError, SSRFError, aresolve_and_validate, validate_url
 from .static import _DEFAULT_PORTS, FetchError, _looks_blocked
 
 __all__ = ["BrowserPool", "_looks_blocked"]  # _looks_blocked lives in static.py since 0.4.28
@@ -24,6 +27,12 @@ __all__ = ["BrowserPool", "_looks_blocked"]  # _looks_blocked lives in static.py
 # (browser crash, hung pipe) page_timeout never fires and the semaphore permit would be
 # held forever - 4 wedged renders permanently kill the browser tier. Monkeypatchable in tests.
 _RENDER_GRACE_S = 15.0
+
+# Camoufox (Firefox) rung: wall clock for navigation plus waiting out a managed challenge.
+# Measured 2026-12-12 from the primary server: it opened glassdoor and indeed, which both
+# Chromium tiers (and a cf_clearance replay over httpx) could not. Kill switch: ARGUS_CAMOUFOX=0.
+_CAMOUFOX_BUDGET_S = 30.0
+_CAMOUFOX_ON = os.environ.get("ARGUS_CAMOUFOX", "1") != "0"
 
 # Playwright/crawl4ai error text once the Chromium process is gone (crash, OOM kill).
 _DEAD_MARKERS = ("has been closed", "browser has disconnected", "target closed")
@@ -54,6 +63,8 @@ class BrowserPool:
     def __init__(self, concurrency: int = 4) -> None:
         self._crawler = None
         self._stealth = None  # lazy stealth crawler - started only on first anti-bot block
+        self._camoufox = None  # lazy (AsyncCamoufox, Browser): last rung after both Chromium tiers
+        self._camoufox_lock = asyncio.Lock()
         self._concurrency = concurrency
         self._sem = asyncio.Semaphore(concurrency)
         self._stealth_lock = asyncio.Lock()  # serialize lazy stealth init (audit R5)
@@ -98,11 +109,14 @@ class BrowserPool:
             await self.start()
 
     async def stop(self) -> None:
-        for attr in ("_crawler", "_stealth"):
-            c = getattr(self, attr)
-            if c is not None:
-                await c.close()
-                setattr(self, attr, None)
+        try:
+            for attr in ("_crawler", "_stealth"):
+                c = getattr(self, attr)
+                if c is not None:
+                    await c.close()
+                    setattr(self, attr, None)
+        finally:  # a Chromium close error must not leave Firefox and Xvfb running
+            await self._close_camoufox()
 
     async def _ensure_stealth(self):
         """Lazily start a stealth Chromium (Crawl4AI enable_stealth -> Patchright tier).
@@ -145,6 +159,103 @@ class BrowserPool:
                 await crawler.close()
             except Exception:  # noqa: BLE001, S110 - handle is wedged; nothing better to do
                 pass
+
+    async def _ensure_camoufox(self):
+        """Lazily start Camoufox (stealth Firefox). Every connection goes through the same
+        loopback egress proxy as Chromium. Firefox bypasses loopback by default, so the two
+        prefs below put 127.0.0.1/localhost behind the SSRF gate too; WebRTC is off."""
+        async with self._camoufox_lock:
+            if self._camoufox is not None and not self._camoufox[1].is_connected():
+                dead, self._camoufox = self._camoufox, None  # crashed or OOM-killed: relaunch
+                with contextlib.suppress(Exception):
+                    await dead[0].__aexit__(None, None, None)
+            if self._camoufox is None:
+                from camoufox.async_api import AsyncCamoufox
+
+                cm = AsyncCamoufox(
+                    headless="virtual", humanize=True, block_webrtc=True,
+                    proxy={"server": await proxy_url()},
+                    firefox_user_prefs={
+                        "network.proxy.allow_hijacking_localhost": True,
+                        "network.proxy.no_proxies_on": "",
+                    },
+                )
+                try:
+                    browser = await cm.__aenter__()
+                except Exception as e:  # noqa: BLE001 - launch errors must not leak raw
+                    raise FetchError("render_failed", "camoufox launch failed") from e
+                self._camoufox = (cm, browser)
+            return self._camoufox[1]
+
+    async def _close_camoufox(self, only=None) -> None:
+        """Close the shared Firefox. ``only``: close it just if it is still that browser, so a
+        render that timed out cannot kill a healthy one another render relaunched."""
+        async with self._camoufox_lock:
+            if only is not None and (self._camoufox is None or self._camoufox[1] is not only):
+                return
+            cam, self._camoufox = self._camoufox, None
+        if cam is not None:
+            with contextlib.suppress(Exception):  # wedged or already gone
+                async with asyncio.timeout(10):
+                    await cam[0].__aexit__(None, None, None)
+
+    async def _camoufox_render(self, url: str, timeout: float) -> dict | None:
+        """One Camoufox attempt at a walled URL. Returns a render dict, or None when the
+        tier is off, missing, failed, or the page is still a challenge: the caller then
+        reports the original block, never this tier's error. Raises SSRFError if the page
+        ended on a host the SSRF gate refuses."""
+        if not _CAMOUFOX_ON:
+            return None
+        budget = min(timeout, _CAMOUFOX_BUDGET_S)
+        deadline = time.monotonic() + budget  # one clock for navigation and challenge wait
+        browser = None
+        try:
+            async with self._sem, asyncio.timeout(budget + _RENDER_GRACE_S):
+                browser = await self._ensure_camoufox()
+                ctx = await browser.new_context()
+                try:
+                    page = await ctx.new_page()
+                    status: list[int] = []  # status of the latest main-frame document
+
+                    def on_response(resp):
+                        if resp.frame is page.main_frame and resp.request.is_navigation_request():
+                            status[:] = [resp.status]
+
+                    page.on("response", on_response)
+                    await page.goto(url, wait_until="domcontentloaded",
+                                    timeout=max(1.0, deadline - time.monotonic()) * 1000)
+                    while True:  # a managed challenge clears itself after a few seconds
+                        code = status[0] if status else None
+                        try:
+                            html = await page.content()
+                        except Exception:  # noqa: BLE001 - mid-navigation: the challenge redirects
+                            html = None
+                        # An error status is not content: Chromium's tiers see it too, and the
+                        # egress proxy's refusal of an internal hop renders as an empty page.
+                        if html is not None and (code or 200) < 400 and not _looks_blocked(
+                                html, code):
+                            await _raise_if_landed_internal(page.url, url)
+                            record_stage("fetch.camoufox_ok")
+                            return {"final_url": page.url or url, "html": html,
+                                    "screenshot": None, "render_tier": "camoufox"}
+                        if time.monotonic() >= deadline:
+                            break
+                        await asyncio.sleep(1)
+                finally:
+                    with contextlib.suppress(Exception):
+                        async with asyncio.timeout(5):  # a wedged Firefox must not pin the permit
+                            await ctx.close()
+        except SSRFError:
+            raise
+        except ImportError:  # image without camoufox (dev venv): tier simply absent
+            return None
+        except Exception as e:  # noqa: BLE001 - FetchError, Playwright, timeout: all "no luck"
+            if isinstance(e, TimeoutError):
+                await self._close_camoufox(only=browser)  # wedged: the next call relaunches
+            record_stage("fetch.camoufox_fail")
+            return None
+        record_stage("fetch.camoufox_blocked")
+        return None
 
     async def _bounded_arun(self, crawler, url: str, cfg, timeout: float, *,
                             recycle_stealth: bool = False):
@@ -240,6 +351,14 @@ class BrowserPool:
                 res, tier, blocked = res2, "stealth", False
             else:  # discarded, but if it ended on an internal host that is the real cause
                 await _raise_if_landed_internal(getattr(res2, "redirected_url", None), url)
+
+        # Last rung: Firefox (Camoufox). Skipped for requests it cannot honour (it returns
+        # HTML only: no screenshot, no page actions, no wait_for).
+        if blocked and not (screenshot or actions or wait_for) and _looks_blocked(
+                getattr(res, "html", ""), getattr(res, "status_code", None)):
+            cam = await self._camoufox_render(url, timeout)
+            if cam is not None:
+                return cam
 
         # A redirect to an internal host is refused by the egress proxy and lands here as a
         # failed or blocked page; say ssrf_blocked, which callers do not retry.

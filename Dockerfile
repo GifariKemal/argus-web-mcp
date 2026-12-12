@@ -24,7 +24,8 @@ FROM python:3.12.15-slim-trixie@sha256:29113dcae7aad06daa8e95260fa09f27d62be33b9
 # Browsers and the embedding model live outside any home dir so the unprivileged runtime
 # user can read them; root only installs.
 ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 \
-    PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright FASTEMBED_CACHE_PATH=/opt/fastembed
+    PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright FASTEMBED_CACHE_PATH=/opt/fastembed \
+    XDG_CACHE_HOME=/opt/xdg-cache
 WORKDIR /app
 
 # Dependencies first, from the hashed lockfile, so a code-only push reuses these layers
@@ -35,11 +36,17 @@ COPY requirements.lock ./
 # apt upgrade: Debian security fixes land before the next base-digest bump (trivy gate).
 # tesseract (+ English and Indonesian data, ~20 MB): OCR for image URLs and scanned PDF
 # pages (extract/ocr.py). Without it those reads report "ocr unavailable".
+# Camoufox (Firefox, last rung of fetch/render.py): its GTK/ALSA/dbus-glib libraries, xvfb for
+# headless="virtual", and the browser build itself under XDG_CACHE_HOME (root installs, the
+# unprivileged user reads). The build is pinned (official/158.0.1-beta.41); bump it with the
+# camoufox pin in pyproject.toml.
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
        tesseract-ocr tesseract-ocr-eng tesseract-ocr-ind \
+       xvfb libgtk-3-0t64 libx11-xcb1 libasound2t64 libdbus-glib-1-2 libxt6t64 \
     && pip install --no-cache-dir --require-hashes -r requirements.lock \
     && playwright install --with-deps chromium \
+    && python -m camoufox fetch official/158.0.1-beta.41 \
     && rm -rf /var/lib/apt/lists/*
 
 # Bake the rerank model (multilingual MiniLM, ~470MB) into the image. Downloading it on
@@ -57,8 +64,9 @@ RUN pip install --no-cache-dir --no-deps .
 # exploit would otherwise land as root. ~/.argus is created here so a fresh named
 # volume mounted on it inherits this owner.
 RUN useradd --create-home --uid 10001 argus \
-    && mkdir -p /home/argus/.argus \
-    && chown -R argus:argus /home/argus /opt/fastembed
+    && mkdir -p /home/argus/.argus /opt/xdg-cache/camoufox/fontconfig \
+    && chown -R argus:argus /home/argus /opt/fastembed \
+    && chown argus:argus /opt/xdg-cache/camoufox/fontconfig
 USER argus
 
 EXPOSE 8090

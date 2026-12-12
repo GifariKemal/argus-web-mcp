@@ -69,7 +69,7 @@ We surveyed the 12 leading paid/free web tools. **All** meter requests, truncate
 <img src="assets/architecture.svg" alt="Argus architecture" width="100%" />
 </div>
 
-**Fetch strategy (cheap -> expensive):** httpx static -> trafilatura -> escalate to Crawl4AI/Playwright only when JS/thin -> Patchright stealth on anti-bot -> **Wayback archive** if the host is unreachable. Every hop is SSRF-guarded.
+**Fetch strategy (cheap -> expensive):** httpx static -> trafilatura -> escalate to Crawl4AI/Playwright only when JS/thin -> Patchright stealth on anti-bot -> Camoufox (Firefox) if still walled -> **Wayback archive** if the host is unreachable. Every hop is SSRF-guarded.
 
 ## The 21 tools
 

@@ -133,3 +133,13 @@ def _no_egress_proxy(monkeypatch):
     from argus import config
 
     monkeypatch.setattr(config, "EGRESS_PROXY", "")
+
+
+@pytest.fixture(autouse=True)
+def _no_camoufox(monkeypatch):
+    """The Firefox rung is on whenever camoufox is installed (the image); a test that ends
+    blocked on both Chromium tiers must not launch a real Firefox. test_render_camoufox
+    turns it back on with a fake browser."""
+    from argus.fetch import render
+
+    monkeypatch.setattr(render, "_CAMOUFOX_ON", False)
