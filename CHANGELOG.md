@@ -58,6 +58,17 @@ All notable changes, in [Keep a Changelog](https://keepachangelog.com/) style. D
   `/opt/xdg-cache/camoufox/fontconfig` is writable by `argus` (Camoufox writes it at launch;
   the first image launched as `argus` failed on it).
 
+### Operations
+
+- Live on the primary server since 2026-12-12 as `0.4.50-69ee6b2`: smoke 21/21, trivy argus C0 H0
+  (searxng C0 H0; warp kept on the hardened `ac4f742-s1` image, C3 H14), no warning or error in
+  the container log, `read` of indeed and glassdoor served by the new rung in production.
+- Known ceiling: Firefox stays resident after its first use (argus RSS 1.7 -> 2.7 GiB against the
+  8 GiB limit, plus an Xvfb). Add an idle close in `_close_camoufox` if RAM ever matters.
+- `build.sh` (infra repo) printed an empty trivy line for this image: `/tmp` is a 2 GB tmpfs and
+  trivy ran out of space unpacking Chromium and Firefox, with stderr discarded. It now scans with
+  `TMPDIR=/var/tmp` and prints `SCAN-FAILED` instead of an empty result.
+
 ### Not adopted
 
 - Boterdrop-Solver (najibyahya) as a service: its `/clearance` returns `cf_clearance` plus the
