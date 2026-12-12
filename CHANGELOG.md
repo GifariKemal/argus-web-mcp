@@ -25,6 +25,20 @@ All notable changes, in [Keep a Changelog](https://keepachangelog.com/) style. D
   also refuses to load `wikipedia`/`wikidata` without `general.contact_url`; set it before any future
   bump. Production stays on `2026.9.15-ca4965040`.
 
+## [0.4.51] - 2026-12-12
+
+### Fixed
+
+- X Layer 1 (live GraphQL through the account) was down since X's web build grew: `/health`
+  showed `x_account: schema_changed` and `x_search` fell back to the index (no `from:`, 22 s).
+  The sweep looks for the signing script by walking ~2000 chunks breadth first and gave up at
+  1500 (`x.bundle_cap`); the script sat at position 1595. Two changes in `x/graphql.py`:
+  the chunk that mentions `x-client-transaction-id` imports the signer a few hundred chars
+  away, so its references (a +-2000 char window) are scanned first, and `_MAX_BUNDLES` is
+  3000 as headroom. Replayed offline against the real build (1975 chunks dumped once): the
+  bootstrap now reads 188 chunks instead of failing after 1500. Live check with the account:
+  `search_posts` and `read_status` (thread) answer, `x_account: ok`.
+
 ## [0.4.50] - 2026-12-12 - Camoufox (Firefox) as the last render rung
 
 ### Added

@@ -95,7 +95,7 @@ BOOT_TTL_S = 6 * 3600
 _REQ_TIMEOUT_S = 20
 _MAX_PAGES = 3  # 20 posts per page; limit is at most 50
 _BUNDLE_CONCURRENCY = 8
-_MAX_BUNDLES = 1500  # the Vite build had ~1250 chunks on 2026-11-23
+_MAX_BUNDLES = 3000  # the Vite build had ~1250 chunks on 2026-11-23, 1975 on 2026-12-12
 
 # X error code -> (Argus code, cooldown seconds). 88 rate limit; 32/89/215/353 bad or
 # stale cookies; 64/141/326 locked or suspended account.
@@ -121,6 +121,7 @@ _READ_TIMEOUT_S = 15
 # Bundles fetched after the signing script and the search/thread ops are found before the
 # sweep gives up on the rest (they keep their pinned fallback).
 _EXTRA_BUNDLES = 30
+_HINT_WINDOW = 2000
 
 
 class XError(Exception):
@@ -424,8 +425,15 @@ async def _bootstrap(client) -> dict:
                 found["indices"] = urljoin(url, ref)
             elif is_signer(body):
                 found["indices"], found["js"] = url, body
-        return [] if done() else chunk_refs(body, url, base)
+        if done():
+            return []
+        if (k := body.find("x-client-transaction-id")) >= 0:
+            # the chunk that signs imports the signer a few hundred chars from this header
+            # name (2026-12-12: 618 chars, in a chunk of 2312 refs): scan those first
+            hot.update(chunk_refs(body[max(0, k - _HINT_WINDOW):k + _HINT_WINDOW], url, base))
+        return chunk_refs(body, url, base)
 
+    hot: set[str] = set()  # scanned first: refs of a chunk that mentions the transaction id
     seen = set(every)
     wave = sorted(every, key=lambda u: "/main." not in u)
     while wave and not done() and scanned["total"] < _MAX_BUNDLES:
@@ -435,7 +443,7 @@ async def _bootstrap(client) -> dict:
                 if ref not in seen:
                     seen.add(ref)
                     nxt.append(ref)
-        wave = nxt
+        wave = sorted(nxt, key=lambda u: u not in hot)
     if scanned["total"] >= _MAX_BUNDLES:
         record_stage("x.bundle_cap")  # the sweep hit _MAX_BUNDLES: X's build grew
     if not found["indices"]:

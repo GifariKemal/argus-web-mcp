@@ -425,6 +425,39 @@ async def test_bootstrap_finds_signing_script_past_the_bundle_cap(monkeypatch):
     assert len(fetched) < 50  # stopped scanning once everything was found
 
 
+async def test_bootstrap_reaches_the_signer_in_a_big_vite_build(monkeypatch):
+    """2026-12-12: 1975 chunks, the signer imported by a chunk that mentions the transaction
+    id sat at position 1595 of a breadth-first sweep, past the old cap of 1500."""
+    base = "https://abs.twimg.com/x-web/"
+    page = f'<script src="{base}x-web/entry-client-a.js"></script>'
+    fetched = []
+
+    async def fake_page(url, client):
+        return page
+
+    async def fake_fetch(url, *, client, timeout=30, **kw):
+        fetched.append(url)
+        if url.endswith("entry-client-a.js"):
+            body = '"assets/wide.js","assets/c10.js"'  # the wide chunk is found first
+        elif url.endswith("assets/wide.js"):
+            body = "".join(f'"assets/f{i}.js",' for i in range(2500))
+        elif url.endswith("assets/c10.js"):
+            body = 'x-client-transaction-id;import(`./signer.js`)'
+        elif url.endswith("assets/signer.js"):
+            body = "(a[1],16)," * 4
+        else:
+            body = "var x=1;"
+        return {"final_url": url, "status": 200, "html": body, "render_path": "static"}
+
+    monkeypatch.setattr(graphql, "_page", fake_page)
+    monkeypatch.setattr(graphql, "fetch_static", fake_fetch)
+    monkeypatch.setattr(graphql.XClIdGen, "from_page",
+                        classmethod(lambda cls, p, js: cls([1] * 48, "k")))
+    await graphql._bootstrap(None)
+    assert any(u.endswith("assets/signer.js") for u in fetched)
+    assert len(fetched) < 100  # the hinted chunk's refs went first, not after 2500 others
+
+
 def test_relay_query_ids_are_not_taken():
     """2026-11 X web build: its Relay ids are other documents (HTTP 422 with the variables
     Argus sends, live 2026-11-23), so the pinned ids must win over them."""
