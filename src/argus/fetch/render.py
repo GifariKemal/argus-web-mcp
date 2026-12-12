@@ -172,9 +172,14 @@ class BrowserPool:
             if self._camoufox is None:
                 from camoufox.async_api import AsyncCamoufox
 
+                # os="linux" is the host's own identity (what the probes ran as): stock canvas,
+                # no noise, and the image keeps only the font groups Linux reads (Dockerfile).
+                # The proxy is addressed as "localhost": Camoufox warns about a proxy without
+                # geoip unless it is a localhost one, and our loopback egress gate is exactly
+                # that (the warning has no off switch).
                 cm = AsyncCamoufox(
-                    headless="virtual", humanize=True, block_webrtc=True,
-                    proxy={"server": await proxy_url()},
+                    headless="virtual", humanize=True, block_webrtc=True, os="linux",
+                    proxy={"server": (await proxy_url()).replace("127.0.0.1", "localhost")},
                     firefox_user_prefs={
                         "network.proxy.allow_hijacking_localhost": True,
                         "network.proxy.no_proxies_on": "",

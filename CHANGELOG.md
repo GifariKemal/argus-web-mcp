@@ -34,9 +34,11 @@ All notable changes, in [Keep a Changelog](https://keepachangelog.com/) style. D
   `158.0.1-beta.41`, `headless="virtual"`). It waits up to 30 s for a managed challenge to clear
   and returns the page as `render_tier: "camoufox"`; if the page is still a wall the original
   `blocked_by_antibot` is reported, never this tier's own error. Skipped for screenshots, actions
-  and `wait_for` (it returns HTML only). Measured from the primary server (`docs/qa/2026-12-12-camoufox.md`):
-  glassdoor and indeed, which Argus could not read, open; g2 does not, but the Chromium tiers
-  already read it. Kill switch: `ARGUS_CAMOUFOX=0`; without the package the rung is absent.
+  and `wait_for` (it returns HTML only), and for plain failures (DNS, timeouts) that are not a
+  wall. Measured from the primary server (`docs/qa/2026-12-12-camoufox.md`): indeed, which
+  Argus could not read, opens 4/4 in about 2 s; glassdoor opened in some early runs and 0/9
+  after (intermittent, and the server IP was hammered by these tests); the Chromium tiers
+  already read the rest. Kill switch: `ARGUS_CAMOUFOX=0`; without the package the rung is absent.
 - Egress: Firefox bypasses loopback by default, so the tier sets
   `network.proxy.allow_hijacking_localhost` and an empty `no_proxies_on`; every connection goes
   through the same SSRF-checking loopback proxy as Chromium, WebRTC off. Attacked on the built
@@ -46,8 +48,11 @@ All notable changes, in [Keep a Changelog](https://keepachangelog.com/) style. D
 
 ### Changed
 
-- Image grows by about 4 GB (4.33 -> 8.38 GB): the Camoufox build is 2.4 GB (2.1 GB of it
-  fingerprint fonts) plus GTK/ALSA/xvfb libraries. `playwright` moves 1.63.0 -> 1.62.0 in
+- Image grows by about 2 GB (4.33 -> 6.34 GB): the Camoufox build is 1.4 GB once the font groups
+  Linux never reads are dropped (2.4 GB with all of them) plus GTK/ALSA/xvfb libraries. The
+  identity is `os="linux"` (the host's own: stock canvas, no Camoufox leak warning) and the proxy
+  is addressed as `localhost` (Camoufox warns about any other proxy without geoip, and that
+  warning cannot be switched off). `playwright` moves 1.63.0 -> 1.62.0 in
   `requirements.lock` because `camoufox` requires `playwright<1.63`.
 - Dockerfile: `XDG_CACHE_HOME=/opt/xdg-cache`, the browser build is fetched pinned, and
   `/opt/xdg-cache/camoufox/fontconfig` is writable by `argus` (Camoufox writes it at launch;

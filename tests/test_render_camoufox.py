@@ -225,7 +225,9 @@ async def test_dead_firefox_is_relaunched(monkeypatch):
     kw = launches[0]
     assert kw["firefox_user_prefs"]["network.proxy.allow_hijacking_localhost"] is True
     assert kw["firefox_user_prefs"]["network.proxy.no_proxies_on"] == ""
-    assert kw["proxy"] == {"server": "http://127.0.0.1:1"} and kw["block_webrtc"] is True
+    assert kw["proxy"] == {"server": "http://localhost:1"} and kw["block_webrtc"] is True
+    # a localhost proxy keeps Camoufox's no-geoip warning quiet; os matches the fonts kept
+    assert kw["os"] == "linux"
     # closing "only" a browser that was already replaced leaves the healthy one alone
     await pool._close_camoufox(only=first)
     assert pool._camoufox is not None

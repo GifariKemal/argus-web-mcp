@@ -38,7 +38,8 @@ COPY requirements.lock ./
 # pages (extract/ocr.py). Without it those reads report "ocr unavailable".
 # Camoufox (Firefox, last rung of fetch/render.py): its GTK/ALSA/dbus-glib libraries, xvfb for
 # headless="virtual", and the browser build itself under XDG_CACHE_HOME (root installs, the
-# unprivileged user reads). The build is pinned (official/158.0.1-beta.41); bump it with the
+# unprivileged user reads; only the font groups Linux reads are kept, matching os="linux"
+# in render.py, which saves ~1 GB). The build is pinned (official/158.0.1-beta.41); bump it with the
 # camoufox pin in pyproject.toml.
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -47,6 +48,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
     && pip install --no-cache-dir --require-hashes -r requirements.lock \
     && playwright install --with-deps chromium \
     && python -m camoufox fetch official/158.0.1-beta.41 \
+    && python -c "import glob,json,os,shutil; f=glob.glob('/opt/xdg-cache/camoufox/browsers/official/158.0.1-beta.41-*/fonts')[0]; keep=set(json.load(open(f+'/groups.json'))['readBy']['lin']); [shutil.rmtree(f+'/'+x) for x in os.listdir(f) if os.path.isdir(f+'/'+x) and x not in keep]" \
     && rm -rf /var/lib/apt/lists/*
 
 # Bake the rerank model (multilingual MiniLM, ~470MB) into the image. Downloading it on
