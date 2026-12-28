@@ -30,7 +30,8 @@ jobs:
             echo "::error::listed sites no longer answer through WARP"
             exit 1
           fi
-          # A configured search engine answered nothing on two daily probes in a row
+          # A configured search engine answered nothing on two daily probes in a row, nor any
+          # real search since the last one
           # (SearXNG suspensions last 5-15 min, so a burst alone does not trip this):
           # re-measure with scripts/check_engines.py, then trim ARGUS_SEARCH_ENGINES.
           if echo "$body" | grep -q '"engines_dead"'; then

@@ -60,6 +60,7 @@ _ENGINE_COOLDOWN_MAX = 3600.0
 _MIN_FANOUT_ENGINES = 2  # never bench so many that fewer than this remain in the fan-out
 _engine_cooldowns: dict[str, float] = {}  # engine name -> monotonic deadline it may be used again
 _engine_strikes: dict[str, int] = {}  # engine name -> consecutive benches since it last answered
+ANSWERED: set[str] = set()  # engines real searches got results from since the last daily probe
 _DEFAULT_LANG_ENV = "ARGUS_DEFAULT_SEARCH_LANG"
 _MAX_SUBQUERIES = 4  # a list query runs at most this many searches concurrently
 _RRF_K = 60  # reciprocal rank fusion constant (Cormack et al. 2009)
@@ -521,6 +522,10 @@ async def _search_once(
     An empty list with a non-empty ``unresponsive`` signals a transient throttle the
     caller may retry; an empty list with empty ``unresponsive`` is a genuine miss.
     """
+    if params.get("engines"):
+        # SearXNG ADDS every enabled engine of `categories` to an explicit `engines` list, so
+        # sending both kept querying benched engines and ones the deployment had removed.
+        params = {k: v for k, v in params.items() if k != "categories"}
     seen: set[str] = set()
     results: list[dict] = []
     unresponsive: list = []
@@ -595,6 +600,7 @@ def _engines_answered(name_lists) -> None:
     """An engine that returned results is healthy again: clear its strikes and bench."""
     for names in name_lists:
         for name in names:
+            ANSWERED.add(name)
             _engine_strikes.pop(name, None)
             _engine_cooldowns.pop(name, None)
 
@@ -613,7 +619,10 @@ def _bench_engines(engines) -> None:
         if not name or _engine_cooldowns.get(name, 0.0) > now:
             continue
         strikes = _engine_strikes.get(name, 0)
-        _engine_strikes[name] = strikes + 1
+        # "Suspended: ..." = SearXNG skipped the engine itself: keep it benched, but that is
+        # an echo of the last failure, not a new one.
+        if not (isinstance(e, (list, tuple)) and str(e[-1]).startswith("Suspended")):
+            _engine_strikes[name] = strikes + 1
         benched[name] = min(_ENGINE_COOLDOWN * 2**strikes, _ENGINE_COOLDOWN_MAX)
         _engine_cooldowns[name] = now + benched[name]
         record_stage("search.engine_benched")
@@ -707,7 +716,11 @@ async def _search_backend_unbounded(
     unresponsive: list = []
     for attempt in range(retries + 1):
         if auto_engines:  # per attempt: the previous one may have just benched engines
-            params = {**params, "engines": ",".join(_healthy_engines(_DEFAULT_ENGINES))}
+            # SearXNG skips engines without time_range support; benching the one that has it
+            # would leave nobody to ask and report a false no_results.
+            fanout = (_DEFAULT_ENGINES if params.get("time_range")
+                      else _healthy_engines(_DEFAULT_ENGINES))
+            params = {**params, "engines": ",".join(fanout)}
         results, unresponsive = await _search_once(q, count, params, base_url, client)
         if results or not unresponsive:
             break  # got results, or a genuine no_results (don't retry)

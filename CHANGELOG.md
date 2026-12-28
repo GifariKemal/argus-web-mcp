@@ -25,6 +25,30 @@ All notable changes, in [Keep a Changelog](https://keepachangelog.com/) style. D
   also refuses to load `wikipedia`/`wikidata` without `general.contact_url`; set it before any future
   bump. Production stays on `2026.9.15-ca4965040`.
 
+## [0.4.52] - 2026-12-28
+
+### Fixed
+
+- Search queried engines the deployment had removed or benched. Argus sent `engines=` together
+  with `categories=general`, and SearXNG adds every enabled engine of the category to an explicit
+  list: `engines=bing` came back with google cse and yandex rows. So `ARGUS_SEARCH_ENGINES` and
+  the per-engine cooldown did nothing for `general` (194 failed `brave` requests in 4 days, a
+  month after it was removed). `categories` is no longer sent when `engines` is. No longer
+  queried for `general`: `brave`, `wikipedia` (only ever an infobox Argus does not map, 0 rows)
+  and the instant-answer engines `currency`, `lingva`, `dictzone`, `mymemory translated`.
+- Now that the cooldown works, SearXNG's own "Suspended: ..." entries no longer count as new
+  failures: they doubled the window without the engine having been asked again.
+  `time_range` searches ignore the cooldown: only `google cse` supports the filter here.
+- Embedding (rerank, `research(highlights)`, `find_similar`) ran one ONNX thread per CPU, and on
+  the shared 16 vCPU host the threads spun on each other: 200 sentences took 4.9-8.2 s and 60-97
+  CPU-s. Capped at 8 threads: 1.3-1.9 s and 11-16 CPU-s. Texts are batched by length (~25%
+  faster, same scores). 27 `research` calls in 4 days had lost their highlights, most of them
+  about 20 s (the budget) after a 200-sentence source; the log line now names the exception.
+- `/health` kept `engines_dead: ["google cse"]` (and the `uptime` workflow red from 2026-12-26)
+  while searches were using that engine: Google answers it 429 now and then and the single daily
+  probe hit that three days running. An engine that returned results to a real search since the
+  last probe is no longer reported dead.
+
 ## [0.4.51] - 2026-12-12
 
 ### Fixed

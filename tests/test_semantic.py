@@ -78,6 +78,33 @@ def test_embed_caps_batch_size(monkeypatch):
 
 
 # --- similarities -----------------------------------------------------------
+def test_embed_batches_by_length_and_returns_input_order(monkeypatch):
+    """A batch is padded to its longest text, so similar lengths go together; the caller
+    must still get the vectors in the order it sent the texts."""
+    seen = []
+
+    class _Lengths:
+        def embed(self, texts, batch_size=256):
+            seen.extend(texts)
+            yield from ([float(len(t))] for t in texts)
+
+    monkeypatch.setattr(semantic, "_get_embedder", lambda: _Lengths())
+    assert semantic.embed(["ccc", "a", "bbbb", "dd"]) == [[3.0], [1.0], [4.0], [2.0]]
+    assert seen == ["a", "dd", "ccc", "bbbb"]
+
+
+def test_embedder_does_not_claim_every_cpu(monkeypatch):
+    """One ONNX thread per vCPU on the shared 16 vCPU host spun instead of working."""
+    import fastembed
+
+    made = {}
+    monkeypatch.setattr(fastembed, "TextEmbedding", lambda **kw: made.update(kw) or object())
+    monkeypatch.setattr(semantic, "_EMBEDDER", None)
+    monkeypatch.setattr(semantic.os, "cpu_count", lambda: 16)
+    semantic._get_embedder()
+    assert made["threads"] == 8
+
+
 def test_similarities_empty_docs():
     assert semantic.similarities("python", []) == []
 

@@ -6,6 +6,7 @@ checks importability, so it never triggers a download. numpy powers the cosine/b
 """
 
 import logging
+import os
 import re
 import threading
 
@@ -32,6 +33,11 @@ _MAX_CANDIDATES = 200
 # batch 48 kept +1005 MB, 16 kept +516 MB, 8 kept +263 MB, at 9-12 s either way (CPU
 # bound), so a small batch only lowers the high-water mark.
 _EMBED_BATCH = 8
+
+# ONNX Runtime defaults to one thread per CPU; on the shared 16 vCPU host those threads spun
+# waiting for each other. 200 real sentences, 2026-12-28: 16 threads 4.9-8.2 s (60-97 CPU-s),
+# 8 threads 1.3-1.9 s (11-16 CPU-s), 4 threads 2.2-3.5 s.
+_MAX_THREADS = 8
 
 _EMBEDDER = None  # lazily-created TextEmbedding singleton
 _EMBEDDER_LOCK = threading.Lock()  # guards the lazy init against concurrent first-calls
@@ -63,7 +69,8 @@ def _get_embedder():
                     from fastembed import TextEmbedding
                 except ImportError as exc:  # pragma: no cover - via monkeypatched import
                     raise SemanticUnavailable("fastembed is not installed") from exc
-                _EMBEDDER = TextEmbedding(model_name=MODEL_NAME)
+                _EMBEDDER = TextEmbedding(
+                    model_name=MODEL_NAME, threads=min(_MAX_THREADS, os.cpu_count() or 1))
     return _EMBEDDER
 
 
@@ -86,9 +93,12 @@ def embed(texts: list[str]) -> list[list[float]]:
     """Embed texts with the singleton model. Empty input -> []. Raises SemanticUnavailable."""
     if not texts:
         return []
+    # A batch is padded to its longest text: batching similar lengths is ~25% faster, same scores.
+    order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
     with _EMBED_LOCK:  # embed() is a generator: consume it inside the lock
-        vectors = list(_get_embedder().embed(texts, batch_size=_EMBED_BATCH))
-    return [np.asarray(vec, dtype=np.float64).tolist() for vec in vectors]
+        vectors = list(_get_embedder().embed([texts[i] for i in order], batch_size=_EMBED_BATCH))
+    by_input = dict(zip(order, vectors, strict=True))
+    return [np.asarray(by_input[i], dtype=np.float64).tolist() for i in range(len(texts))]
 
 
 def cosine(a: list[float], b: list[float]) -> float:

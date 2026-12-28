@@ -64,6 +64,9 @@ from .search import (
     _VALID_TIME_RANGES,
     SearchError,
 )
+from .search import (
+    ANSWERED as _ENGINES_ANSWERED,
+)
 from .search import search as searxng_search
 from .security.ssrf import SSRFError, build_safe_async_client, validate_url
 from .trading.cot import CotError
@@ -368,6 +371,11 @@ async def _reach_loop() -> None:
                 _REACH_PREV, _REACH = _REACH, await reachability.measure(s.client, proxied)
                 _ENGINES_PREV, _ENGINES = _ENGINES, await reachability.measure_engines(
                     _SEARXNG_URL, _DEFAULT_ENGINES)
+                # An engine real searches got results from since the last run is alive, even
+                # if this one probe hit a 429.
+                _ENGINES.update({e: 1 for e, n in _ENGINES.items()
+                                 if n == 0 and e in _ENGINES_ANSWERED})
+                _ENGINES_ANSWERED.clear()
                 _ADAPTERS_PREV, _ADAPTERS = _ADAPTERS, await reachability.measure_adapters(
                     s.client)
                 broken = [a for a, good in _ADAPTERS.items() if not good]
@@ -1103,10 +1111,11 @@ async def research(
                         src["highlights"] = await asyncio.wait_for(asyncio.to_thread(
                             semantic.top_sentences, query, text, top_k=3,
                         ), max(1.0, hl_deadline - time.monotonic()))
-                    except Exception:  # noqa: BLE001 - a runtime embed failure (or the
+                    except Exception as exc:  # noqa: BLE001 - a runtime embed failure (or the
                         # highlights budget) must not sink the whole (successful) bundle;
                         # skip highlights and stop retrying.
-                        logger.warning("highlights embed failed; returning bundle without them")
+                        logger.warning("highlights embed failed (%s); returning bundle "
+                                       "without them", type(exc).__name__)
                         want_hl = False
 
     # Only cache success - never an error dict (e.g. mode='answer' LLM failure) and
@@ -1627,8 +1636,11 @@ async def health(request):
     failing = reachability.confirmed_failing(_REACH_PREV, _REACH)
     if failing:  # WARP is up but these listed sites stopped answering through it (2 runs)
         body["egress_hosts_failing"] = failing
-    dead = reachability.confirmed_dead_engines(_ENGINES_PREV, _ENGINES)
-    if dead:  # a configured search engine answered nothing two days running
+    # One probe a day cannot tell a dead engine from one that 429s now and then; real
+    # searches that got results from it since then can.
+    dead = [e for e in reachability.confirmed_dead_engines(_ENGINES_PREV, _ENGINES)
+            if e not in _ENGINES_ANSWERED]
+    if dead:  # answered nothing two days running, nor any search since the last probe
         body["engines_dead"] = dead
     broken = reachability.confirmed_failing_adapters(_ADAPTERS_PREV, _ADAPTERS)
     if broken:  # an API adapter's canary failed twice in a row (upstream changed)

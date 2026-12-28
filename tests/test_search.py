@@ -316,7 +316,6 @@ async def test_no_language_param_when_unset(monkeypatch):
 
     assert "time_range" not in captured
     assert "language" not in captured
-    assert captured["categories"] == ["general"]
 
 
 @respx.mock
@@ -751,8 +750,9 @@ async def test_general_query_fans_out_to_default_engines():
     await search("q", base_url=BASE)  # category defaults to general
 
     assert captured["engines"] == ["bing,brave,google,google cse,duckduckgo web,yandex"]
-    # general fan-out uses engines, not a forced categories filter expectation
-    assert captured["categories"] == ["general"]
+    # SearXNG ADDS every enabled engine of `categories` to `engines`, so sending both
+    # queries benched and removed engines anyway (production 2026-12-28).
+    assert "categories" not in captured
 
 
 @respx.mock
@@ -811,9 +811,9 @@ async def test_explicit_engines_on_news_category():
     respx.get(f"{BASE}/search").side_effect = responder
 
     await search("q", category="news", engines=["bing"], base_url=BASE)
-    # explicit engines apply regardless of category
+    # explicit engines apply regardless of category, and only those engines
     assert captured["engines"] == ["bing"]
-    assert captured["categories"] == ["news"]
+    assert "categories" not in captured
 
 
 # --------------------------------------------------------------------------- #
@@ -1769,14 +1769,14 @@ async def test_low_relevance_general_search_rescues_to_routed_category(monkeypat
     def responder(request):
         category = request.url.params.get("categories")
         seen_categories.append(category)
-        page = generic if category == "general" else good
+        page = good if category == "it" else generic
         return httpx.Response(200, json={"results": page, "unresponsive_engines": []})
 
     respx.get(f"{BASE}/search").side_effect = responder
 
     out = await search("fastest way to parse large JSON in python", base_url=BASE)
 
-    assert seen_categories[:3] == ["general", "general", "it"]
+    assert seen_categories[:3] == [None, None, "it"]  # general = the engine list alone
     assert out["degraded"] is False
     assert out["degraded_reason"] is None
     assert out["rescued_category"] == "it"
@@ -1817,7 +1817,7 @@ async def test_low_relevance_category_search_rescues_to_general(monkeypatch):
     out = await search("esp-idf twai driver bus-off recovery", category="it", base_url=BASE)
 
     assert seen[0][0] == "it"
-    general = [e for c, e in seen if c == "general"]
+    general = [e for c, e in seen if c is None]
     assert general and all(general)  # the rescue fans out over the configured engines
     assert out["rescued_category"] == "general"
     assert out["degraded"] is False and out["degraded_reason"] is None
@@ -2001,6 +2001,27 @@ def test_cooldown_doubles_per_consecutive_bench_and_caps(monkeypatch):
     assert windows == [120, 240, 480, 960, 1920, 3600, 3600]
 
 
+def test_real_answers_are_remembered_until_the_next_probe():
+    argus.search.ANSWERED.clear()
+    argus.search._engines_answered([["bing", "google cse"], [None]])
+    assert {"bing", "google cse"} <= argus.search.ANSWERED
+
+
+def test_a_searxng_suspension_echo_is_not_a_new_strike(monkeypatch):
+    """"Suspended: ..." means SearXNG did not even ask the engine: counting it as a fresh miss
+    kept an engine out for about twice its real suspension."""
+    clock = [0.0]
+    monkeypatch.setattr(argus.search.time, "monotonic", lambda: clock[0])
+    argus.search._bench_engines([["google cse", "too many requests"]])
+    for _ in range(3):
+        clock[0] = argus.search._engine_cooldowns["google cse"]
+        argus.search._bench_engines([["google cse", "Suspended: too many requests"]])
+        assert argus.search._engine_cooldowns["google cse"] - clock[0] == 240
+    clock[0] = argus.search._engine_cooldowns["google cse"]
+    argus.search._bench_engines([["google cse", "too many requests"]])  # asked, failed again
+    assert argus.search._engine_strikes["google cse"] == 2
+
+
 def test_cooldown_resets_when_engine_answers(monkeypatch):
     clock = [0.0]
     monkeypatch.setattr(argus.search.time, "monotonic", lambda: clock[0])
@@ -2037,6 +2058,23 @@ async def test_unresponsive_engine_dropped_from_next_fanout():
     assert "brave" in seen_engines[0]
     assert "brave" not in seen_engines[1]
     assert "bing" in seen_engines[1]  # healthy engines still present
+
+
+@respx.mock
+async def test_time_range_search_ignores_the_bench():
+    """SearXNG skips engines without time_range support (bing and yandex in production), so
+    benching the one that has it would turn a throttle into a false no_results."""
+    captured = {}
+
+    def responder(request):
+        captured.update(_query_of(request))
+        return httpx.Response(200, json=_page([_result(1)]))
+
+    respx.get(f"{BASE}/search").side_effect = responder
+    argus.search._bench_engines([["google cse", "timeout"]])
+
+    await search("q", base_url=BASE, time_range="week")
+    assert "google cse" in captured["engines"][0]
 
 
 def test_engine_fanout_env_override(monkeypatch):

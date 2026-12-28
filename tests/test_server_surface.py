@@ -349,6 +349,52 @@ async def test_health_surfaces_adapters_failing_twice(app_state, monkeypatch):
     assert b'"adapters":{"hn":false,"github":false}' in local
 
 
+async def test_an_engine_that_answered_real_searches_is_not_reported_dead(
+        app_state, monkeypatch):
+    """Production 2026-12-28: google cse 429s now and then, the one daily probe hit that three
+    days running, and /health kept the uptime alarm red while real searches used it."""
+    monkeypatch.setattr(server, "_ENGINES_PREV", {"google cse": 0, "yandex": 0, "bing": 9})
+    monkeypatch.setattr(server, "_ENGINES", {"google cse": 0, "yandex": 0, "bing": 9})
+    monkeypatch.setattr(server, "_ENGINES_ANSWERED", {"google cse", "bing"})
+    app_state.browser._crawler = object()
+    app_state.browser.active_contexts = 0
+    body = bytes((await server.health(SimpleNamespace(
+        client=SimpleNamespace(host="10.11.0.9")))).body)
+    assert b'"engines_dead":["yandex"]' in body
+
+
+async def test_the_daily_probe_counts_answers_since_the_last_one(app_state, monkeypatch):
+    """An engine real searches used all day is alive even if this one probe got a 429; the
+    evidence is then used up, so a dead engine is reported one run later."""
+    answered = {"google cse"}
+    monkeypatch.setattr(server, "_ENGINES_ANSWERED", answered)
+    monkeypatch.setattr(server, "_ENGINES", {"google cse": 0, "yandex": 0})
+    monkeypatch.setattr(server, "_ENGINES_PREV", None)
+
+    async def measure(direct, proxied=None):
+        return _REPORT
+
+    async def engines(url, names):
+        return {"google cse": 0, "yandex": 0}
+
+    async def adapters(client, only=None):
+        return {"hn": True}
+
+    async def sleep(s):
+        if s != server.REACH_FIRST_S:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(server.reachability, "measure", measure)
+    monkeypatch.setattr(server.reachability, "measure_engines", engines)
+    monkeypatch.setattr(server.reachability, "measure_adapters", adapters)
+    monkeypatch.setattr(server.asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        await server._reach_loop()
+    assert answered == set()
+    assert server.reachability.confirmed_dead_engines(
+        server._ENGINES_PREV, server._ENGINES) == ["yandex"]
+
+
 async def test_one_failing_run_does_not_alert(app_state, monkeypatch):
     from argus import config
 

@@ -1577,7 +1577,7 @@ async def test_search_invalid_time_range_schema_invalid(app_state, monkeypatch):
     assert r["code"] == "schema_invalid"
 
 
-async def test_research_highlights_failure_does_not_sink_bundle(app_state, monkeypatch):
+async def test_research_highlights_failure_does_not_sink_bundle(app_state, monkeypatch, caplog):
     """A runtime embed failure in the highlights step must not turn a successful bundle
     into an uncaught error - the bundle returns, just without highlights."""
     monkeypatch.setattr(server.semantic, "available", lambda: True)
@@ -1595,6 +1595,7 @@ async def test_research_highlights_failure_does_not_sink_bundle(app_state, monke
     assert "code" not in r  # still a success bundle, not an error
     assert r["sources"][0]["url"] == "u"
     assert "highlights" not in r["sources"][0]
+    assert "RuntimeError" in caplog.text  # 27 production failures did not say why
 
 
 async def test_batch_read_isolates_a_crashing_read(app_state, monkeypatch):
