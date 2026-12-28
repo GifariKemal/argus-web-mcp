@@ -48,6 +48,8 @@ All notable changes, in [Keep a Changelog](https://keepachangelog.com/) style. D
   while searches were using that engine: Google answers it 429 now and then and the single daily
   probe hit that three days running. An engine that returned results to a real search since the
   last probe is no longer reported dead.
+- Live as `0.4.52-96fb395` since 2026-12-28: trivy argus C0 H0, smoke 21/21, two parallel
+  `research(highlights)` calls returned highlights for 5/5 sources each, `uptime` green.
 
 ## [0.4.51] - 2026-12-12
 
